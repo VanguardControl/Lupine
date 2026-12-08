@@ -288,7 +288,8 @@ public sealed partial class ProfManager
             _mgr = mgr;
             _startIndex = startIndex;
             _groupName = groupName;
-            _sampler = ProfSampler.StartNew();
+            // Reading the clock and the allocation counter is most of a guard's cost, so only profiling pays it.
+            _sampler = mgr.IsEnabled ? ProfSampler.StartNew() : default;
             if (_mgr.IsTracyEnabled)
                 TracyZone = BeginTracyZone(groupName, lineNumber, color, filePath, memberName);
         }
@@ -305,7 +306,8 @@ public sealed partial class ProfManager
 
         public void Dispose()
         {
-            _mgr.WriteGroupEnd(_startIndex, _groupName, _sampler);
+            if (_mgr.IsEnabled)
+                _mgr.WriteGroupEnd(_startIndex, _groupName, _sampler);
             if (_mgr.IsTracyEnabled)
                 TracyZone?.Dispose();
         }
@@ -350,14 +352,15 @@ public sealed partial class ProfManager
         {
             _mgr = mgr;
             _text = text;
-            _sampler = ProfSampler.StartNew();
+            _sampler = mgr.IsEnabled ? ProfSampler.StartNew() : default;
             if (_mgr.IsTracyEnabled)
                 _tracyZone = BeginTracyZone(_text, lineNumber, Color.Black, filePath, memberName);
         }
 
         public void Dispose()
         {
-            _mgr.WriteValue(_text, _sampler);
+            if (_mgr.IsEnabled)
+                _mgr.WriteValue(_text, _sampler);
             if (_mgr.IsTracyEnabled)
                 _tracyZone?.Dispose();
         }

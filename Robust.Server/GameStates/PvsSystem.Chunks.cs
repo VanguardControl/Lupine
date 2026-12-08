@@ -122,18 +122,7 @@ internal sealed partial class PvsSystem
         while (mapChunkEnumerator.MoveNext(out var chunkIndices))
         {
             var loc = new PvsChunkLocation(map, chunkIndices.Value);
-            if (!_chunks.TryGetValue(loc, out var chunk))
-                continue;
-
-            chunks.Add(chunk);
-            if (chunk.UpdateQueued)
-                continue;
-
-            chunk.UpdateQueued = true;
-            if (chunk.Dirty)
-                _dirtyChunks.Add(chunk);
-            else
-                _cleanChunks.Add(chunk);
+            AddVisibleChunk(loc, chunks);
         }
 
         _grids.Clear();
@@ -143,25 +132,51 @@ internal sealed partial class PvsSystem
 
         foreach (var (grid, _) in _grids)
         {
+            if (!_chunkSets.TryGetValue(grid, out var gridChunks) || gridChunks.Count == 0)
+                continue;
+
             var localPos = Vector2.Transform(viewPos, _transform.GetInvWorldMatrix(grid));
+            var min = ((localPos - rangeVec) / ChunkSize).Floored();
+            var max = ((localPos + rangeVec) / ChunkSize).Floored();
+
+            // A grid with fewer chunks than the view has cells, such as an asteroid, is quicker to go through itself.
+            if (gridChunks.Count < (long) (max.X - min.X + 1) * (max.Y - min.Y + 1))
+            {
+                foreach (var loc in gridChunks)
+                {
+                    if (loc.Indices.X >= min.X && loc.Indices.X <= max.X
+                        && loc.Indices.Y >= min.Y && loc.Indices.Y <= max.Y)
+                        AddVisibleChunk(loc, chunks);
+                }
+
+                continue;
+            }
+
             var gridChunkEnumerator = new ChunkIndicesEnumerator(localPos, range, ChunkSize);
             while (gridChunkEnumerator.MoveNext(out var gridChunkIndices))
             {
-                var loc = new PvsChunkLocation(grid, gridChunkIndices.Value);
-                if (!_chunks.TryGetValue(loc, out var chunk))
-                    continue;
-
-                chunks.Add(chunk);
-                if (chunk.UpdateQueued)
-                    continue;
-
-                chunk.UpdateQueued = true;
-                if (chunk.Dirty)
-                    _dirtyChunks.Add(chunk);
-                else
-                    _cleanChunks.Add(chunk);
+                AddVisibleChunk(new PvsChunkLocation(grid, gridChunkIndices.Value), chunks);
             }
         }
+    }
+
+    /// <summary>
+    /// Add a chunk, if it exists, to a player's set of visible chunks, and queue it for this tick's update.
+    /// </summary>
+    private void AddVisibleChunk(PvsChunkLocation location, HashSet<PvsChunk> chunks)
+    {
+        if (!_chunks.TryGetValue(location, out var chunk))
+            return;
+
+        chunks.Add(chunk);
+        if (chunk.UpdateQueued)
+            return;
+
+        chunk.UpdateQueued = true;
+        if (chunk.Dirty)
+            _dirtyChunks.Add(chunk);
+        else
+            _cleanChunks.Add(chunk);
     }
 
     /// <summary>
