@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -57,10 +57,17 @@ namespace Robust.Shared.GameObjects
                 Buckets = Histogram.ExponentialBuckets(0.000_001, 1.5, 25)
             });
 
+        /// <summary>Lupine: only counted on sampled ticks; see <see cref="SampleAllocations"/>.</summary>
+        private static readonly Counter _allocatedBytes = Metrics.CreateCounter("robust_entity_systems_allocated_bytes_total",
+            "Bytes each entity system allocated on the game thread during sampled ticks (divide by robust_allocation_sampled_ticks_total)",
+            new CounterConfiguration
+            {
+                LabelNames = new[] {"system"}
+            });
+
         [ViewVariables]
         private readonly List<Type> _extraLoadedTypes = new();
 
-        private readonly Stopwatch _stopwatch = new();
 
         private bool _initialized;
 
@@ -68,6 +75,15 @@ namespace Robust.Shared.GameObjects
         [ViewVariables] private FrameUpdateReg[] _frameUpdateOrder = Array.Empty<FrameUpdateReg>();
 
         public bool MetricsEnabled { get; set; }
+
+        /// <summary>
+        /// Lupine: whether to count what each system allocates in the coming tick. Set by the server for one tick in
+        /// <see cref="CVars.MetricsAllocationSampleInterval"/>.
+        /// </summary>
+        internal bool SampleAllocations { get; set; }
+
+        /// <summary>Lupine: for tests, the bytes counted for a system so far.</summary>
+        internal static double SystemBytesAllocated(string system) => _allocatedBytes.WithLabels(system).Value;
 
         /// <inheritdoc />
         public event EventHandler<SystemChangedArgs>? SystemLoaded;
@@ -223,8 +239,10 @@ namespace Robust.Shared.GameObjects
                     return new UpdateReg
                     {
                         System = s,
+                        EntitySystem = s as EntitySystem,
                         ProfileName = profileName,
-                        Monitor = _tickUsageHistogram.WithLabels(profileName)
+                        Monitor = _tickUsageHistogram.WithLabels(profileName),
+                        Allocated = _allocatedBytes.WithLabels(profileName)
                     };
                 })
                 .ToArray();
@@ -325,20 +343,37 @@ namespace Robust.Shared.GameObjects
         /// <inheritdoc />
         public void TickUpdate(float frameTime, bool noPredictions)
         {
-            foreach (var updReg in _updateOrder)
+            // Lupine: this loop runs over a thousand systems, most of which have next to nothing to do. The time one ends
+            // at is the time the next one starts at, so the clock is only read once for each.
+            var sampleAllocations = SampleAllocations;
+            var metrics = MetricsEnabled;
+            var profiling = _profManager.IsEnabled || _profManager.IsTracyEnabled;
+            var start = metrics ? Stopwatch.GetTimestamp() : 0;
+
+            foreach (ref readonly var updReg in _updateOrder.AsSpan())
             {
                 if (noPredictions && !updReg.System.UpdatesOutsidePrediction)
                     continue;
 
-                if (MetricsEnabled)
-                {
-                    _stopwatch.Restart();
-                }
+                var allocated = sampleAllocations ? GC.GetAllocatedBytesForCurrentThread() : 0;
+
 #if EXCEPTION_TOLERANCE
                 try
                 {
 #endif
-                    using (_profManager.Value(updReg.ProfileName))
+                    if (profiling)
+                    {
+                        using (_profManager.Value(updReg.ProfileName))
+                        {
+                            updReg.System.Update(frameTime);
+                        }
+                    }
+                    else if (updReg.EntitySystem is { } system)
+                    {
+                        // With this many classes behind it, a call through the interface has to look the method up.
+                        system.Update(frameTime);
+                    }
+                    else
                     {
                         updReg.System.Update(frameTime);
                     }
@@ -350,10 +385,15 @@ namespace Robust.Shared.GameObjects
                 }
 #endif
 
-                if (MetricsEnabled)
+                if (metrics)
                 {
-                    updReg.Monitor.Observe(_stopwatch.Elapsed.TotalSeconds);
+                    var end = Stopwatch.GetTimestamp();
+                    updReg.Monitor.Observe(Stopwatch.GetElapsedTime(start, end).TotalSeconds);
+                    start = end;
                 }
+
+                if (sampleAllocations)
+                    updReg.Allocated.Inc(GC.GetAllocatedBytesForCurrentThread() - allocated);
             }
         }
 
@@ -453,8 +493,10 @@ namespace Robust.Shared.GameObjects
         private struct UpdateReg
         {
             [ViewVariables] public IEntitySystem System;
+            public EntitySystem? EntitySystem;
             [ViewVariables] public string ProfileName;
             [ViewVariables] public Histogram.Child Monitor;
+            [ViewVariables] public Counter.Child Allocated;
 
             public override string? ToString()
             {

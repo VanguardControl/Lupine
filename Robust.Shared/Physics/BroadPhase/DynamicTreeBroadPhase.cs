@@ -63,9 +63,8 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
 
     public void QueryAabb<TState>(ref TState state, DynamicTree<FixtureProxy>.QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx = false)
     {
-        var tuple = (state, _tree, callback, aabb, approx, _extractAabb);
-        _tree.Query(ref tuple, DelegateCache<TState>.AabbQueryState, aabb);
-        state = tuple.state;
+        // Lupine: the state goes to the callback by reference; most hold several references and a shape.
+        _tree.QueryAabb(ref state, callback, in aabb, approx, _extractAabb);
     }
 
     public IEnumerable<FixtureProxy> QueryAabb(Box2 aabb, bool approx = false)
@@ -146,20 +145,6 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
         _tree.RebuildBottomUp();
     }
 
-    private static bool AabbQueryStateCallback<TState>(ref (TState state, B2DynamicTree<FixtureProxy> tree, DynamicTree<FixtureProxy>.QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx, DynamicTree<FixtureProxy>.ExtractAabbDelegate extract) tuple, DynamicTree.Proxy proxy)
-    {
-        var item = tuple.tree.GetUserData(proxy)!;
-        if (!tuple.approx)
-        {
-            var precise = tuple.extract(item);
-            if (!precise.Intersects(tuple.aabb))
-            {
-                return true;
-            }
-        }
-
-        return tuple.callback(ref tuple.state, item);
-    }
 
     private static bool RayQueryStateCallback<TState>(ref (TState state, DynamicTree<FixtureProxy>.RayQueryCallbackDelegate<TState> callback, B2DynamicTree<FixtureProxy> tree, DynamicTree<FixtureProxy>.ExtractAabbDelegate? extract, Ray srcRay) tuple, DynamicTree.Proxy proxy, in Vector2 hitPos, float distance)
     {
@@ -192,9 +177,6 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
 
     private static class DelegateCache<TState>
     {
-        public static readonly
-            B2DynamicTree<FixtureProxy>.QueryCallback<(TState state, B2DynamicTree<FixtureProxy> tree, DynamicTree<FixtureProxy>.QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx, DynamicTree<FixtureProxy>.ExtractAabbDelegate extract)> AabbQueryState =
-                AabbQueryStateCallback;
 
         public static readonly
             B2DynamicTree<FixtureProxy>.RayQueryCallback<(TState state, DynamicTree<FixtureProxy>.RayQueryCallbackDelegate<TState> callback,

@@ -101,11 +101,12 @@ internal sealed partial class PvsSystem
     {
         session.Chunks.Clear();
         session.ChunkSet.Clear();
+        session.ViewGrids.Clear();
         GetSessionViewers(session);
 
         foreach (var eye in session.Viewers)
         {
-            GetVisibleChunks(eye, session.ChunkSet, session.GridScratch, queue: false);
+            GetVisibleChunks(eye, session.ChunkSet, session.ViewGrids, session.GridScratch, queue: false);
         }
     }
 

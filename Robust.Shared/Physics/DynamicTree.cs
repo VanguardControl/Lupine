@@ -217,9 +217,8 @@ namespace Robust.Shared.Physics
 
         public void QueryAabb<TState>(ref TState state, QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx = false)
         {
-            var tuple = (state, _b2Tree, callback, aabb, approx, _extractAabb);
-            _b2Tree.Query(ref tuple, DelegateCache<TState>.AabbQueryState, aabb);
-            state = tuple.state;
+            // Lupine: the state goes to the callback by reference; most hold several references and a shape.
+            _b2Tree.QueryAabb(ref state, callback, in aabb, approx, _extractAabb);
         }
 
         public IEnumerable<T> QueryAabb(Box2 aabb, bool approx = false)
@@ -270,20 +269,6 @@ namespace Robust.Shared.Physics
             state = tuple.state;
         }
 
-        private static bool AabbQueryStateCallback<TState>(ref (TState state, B2DynamicTree<T> tree, QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx, ExtractAabbDelegate extract) tuple, DynamicTree.Proxy proxy)
-        {
-            var item = tuple.tree.GetUserData(proxy)!;
-            if (!tuple.approx)
-            {
-                var precise = tuple.extract(item);
-                if (!precise.Intersects(tuple.aabb))
-                {
-                    return true;
-                }
-            }
-
-            return tuple.callback(ref tuple.state, item);
-        }
 
         private static bool PointQueryStateCallback<TState>(ref (TState state, B2DynamicTree<T> tree, QueryCallbackDelegate<TState> callback, Vector2 point, bool approx, ExtractAabbDelegate extract) tuple, DynamicTree.Proxy proxy)
         {
@@ -370,9 +355,6 @@ namespace Robust.Shared.Physics
 
         private static class DelegateCache<TState>
         {
-            public static readonly
-                B2DynamicTree<T>.QueryCallback<(TState state, B2DynamicTree<T> tree, QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx, ExtractAabbDelegate extract)> AabbQueryState =
-                    AabbQueryStateCallback;
 
             public static readonly
                 B2DynamicTree<T>.QueryCallback<(TState state, B2DynamicTree<T> tree, QueryCallbackDelegate<TState> callback, Vector2 point, bool approx, ExtractAabbDelegate extract)> PointQueryState =

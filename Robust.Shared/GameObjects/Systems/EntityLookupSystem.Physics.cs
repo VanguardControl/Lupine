@@ -250,8 +250,7 @@ public sealed partial class EntityLookupSystem
             childIndex,
             localTransform,
             query,
-            _physics,
-            _manifoldManager);
+            _physics);
 
         if ((query.Filter.Flags & QueryFlags.Dynamic) == QueryFlags.Dynamic)
         {
@@ -282,7 +281,7 @@ public sealed partial class EntityLookupSystem
         if (!state.Query.Approximate)
         {
             var transform = state.Physics.GetLocalPhysicsTransform(proxy.Entity, proxy.Xform);
-            if (!state.Manifolds.TestOverlap(
+            if (!CollisionManager.Overlaps(
                     state.Shape,
                     state.ChildIndex,
                     proxy.Fixture.Shape,
@@ -375,7 +374,6 @@ public sealed partial class EntityLookupSystem
         public Transform Transform;
         public FixtureQueryArgs Query;
         public SharedPhysicsSystem Physics;
-        public IManifoldManager Manifolds;
         public bool Continue;
 
         public FixtureQueryState(
@@ -385,8 +383,7 @@ public sealed partial class EntityLookupSystem
             int childIndex,
             Transform transform,
             FixtureQueryArgs query,
-            SharedPhysicsSystem physics,
-            IManifoldManager manifolds)
+            SharedPhysicsSystem physics)
         {
             State = state;
             Callback = callback;
@@ -395,7 +392,6 @@ public sealed partial class EntityLookupSystem
             Transform = transform;
             Query = query;
             Physics = physics;
-            Manifolds = manifolds;
             Continue = true;
         }
     }

@@ -1,4 +1,7 @@
+using System;
 using Prometheus;
+using Robust.Shared;
+using Robust.Shared.GameObjects;
 using Robust.Shared.Network.Messages;
 using Robust.Shared.Timing;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -56,11 +59,16 @@ internal sealed partial class PvsSystem
     private static readonly Counter.Child ReliableStateBytes = StateBytesSent.WithLabels("reliable");
     private static readonly Counter.Child UnreliableStateBytes = StateBytesSent.WithLabels("unreliable");
 
-    private static readonly Counter.Child BuildSeconds = SessionSeconds.WithLabels("build");
-    private static readonly Counter.Child SerializeSeconds = SessionSeconds.WithLabels("serialize");
-    private static readonly Counter.Child AckSeconds = SessionSeconds.WithLabels("ack");
-    private static readonly Counter.Child LeaveSeconds = SessionSeconds.WithLabels("leave");
-    private static readonly Counter.Child SendSeconds = SessionSeconds.WithLabels("send");
+    private static readonly Counter SessionAllocated = Metrics.CreateCounter(
+        "robust_pvs_session_allocated_bytes_total",
+        "Bytes the PVS work for single sessions allocated, by phase, during sampled ticks (divide by robust_allocation_sampled_ticks_total)",
+        new CounterConfiguration { LabelNames = new[] { "phase" } });
+
+    private static readonly SessionPhase BuildPhase = new("build");
+    private static readonly SessionPhase SerializePhase = new("serialize");
+    private static readonly SessionPhase AckPhase = new("ack");
+    private static readonly SessionPhase LeavePhase = new("leave");
+    private static readonly SessionPhase SendPhase = new("send");
 
     private static readonly Counter.Child InViewEntities = SessionEntities.WithLabels("in_view");
     private static readonly Counter.Child StateEntities = SessionEntities.WithLabels("states");
@@ -74,13 +82,37 @@ internal sealed partial class PvsSystem
 
     private void OnSessionMetricsChanged(bool value) => _sessionMetrics = value;
 
-    /// <summary>A start timestamp for <see cref="StopTimer"/>, or 0 while session metrics are off.</summary>
-    private long StartTimer() => _sessionMetrics ? Stopwatch.GetTimestamp() : 0;
+    /// <summary>
+    /// Whether this tick's allocations are counted, its ack, leave and send jobs included. Only changed once last
+    /// tick's jobs are done. See <see cref="CVars.MetricsAllocationSampleInterval"/>.
+    /// </summary>
+    private bool _sampleAllocations;
 
-    private static void StopTimer(Counter.Child counter, long start)
+    private void UpdateAllocationSampling()
     {
-        if (start != 0)
-            counter.Inc(Stopwatch.GetElapsedTime(start).TotalSeconds);
+        _sampleAllocations = EntityManager.EntitySysManager is EntitySystemManager { SampleAllocations: true };
+    }
+
+    /// <summary>The start of a phase for <see cref="StopTimer"/>; its times are 0 while they aren't wanted.</summary>
+    private (long Time, long Allocated) StartTimer()
+    {
+        return (_sessionMetrics ? Stopwatch.GetTimestamp() : 0,
+            _sampleAllocations ? GC.GetAllocatedBytesForCurrentThread() : -1);
+    }
+
+    private static void StopTimer(SessionPhase phase, (long Time, long Allocated) start)
+    {
+        if (start.Time != 0)
+            phase.Seconds.Inc(Stopwatch.GetElapsedTime(start.Time).TotalSeconds);
+
+        if (start.Allocated >= 0)
+            phase.Allocated.Inc(GC.GetAllocatedBytesForCurrentThread() - start.Allocated);
+    }
+
+    private sealed class SessionPhase(string name)
+    {
+        public readonly Counter.Child Seconds = SessionSeconds.WithLabels(name);
+        public readonly Counter.Child Allocated = SessionAllocated.WithLabels(name);
     }
 
     private void CountEntities(Counter.Child counter, int count)
@@ -134,6 +166,9 @@ internal sealed partial class PvsSystem
 
     /// <summary>For tests: CPU seconds recorded for a phase so far.</summary>
     internal static double SessionSecondsRecorded(string phase) => SessionSeconds.WithLabels(phase).Value;
+
+    /// <summary>For tests: bytes counted for a phase so far.</summary>
+    internal static double SessionBytesAllocated(string phase) => SessionAllocated.WithLabels(phase).Value;
 
     /// <summary>For tests: entities counted for a kind so far.</summary>
     internal static double SessionEntitiesCounted(string kind) => SessionEntities.WithLabels(kind).Value;

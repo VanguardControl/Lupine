@@ -93,7 +93,7 @@ public sealed partial class EntityLookupSystem
                 anyFixture = true;
                 for (var i = 0; i < fixture.Shape.ChildCount; i++)
                 {
-                    if (_manifoldManager.TestOverlap(shape, 0, fixture.Shape, i, shapeTransform, transform))
+                    if (CollisionManager.Overlaps(shape, 0, fixture.Shape, i, shapeTransform, transform))
                     {
                         return true;
                     }
@@ -146,7 +146,6 @@ public sealed partial class EntityLookupSystem
             localTransform,
             _fixtures,
             _physics,
-            _manifoldManager,
             query,
             _fixturesQuery,
             (flags & LookupFlags.Sensors) != 0,
@@ -185,8 +184,8 @@ public sealed partial class EntityLookupSystem
 
             if (!state.Approximate)
             {
-                var intersectingTransform = state.Physics.GetLocalPhysicsTransform(value.Entity);
-                if (!state.Manifolds.TestOverlap(state.Shape, 0, value.Fixture.Shape, value.ChildIndex, state.Transform, intersectingTransform))
+                var intersectingTransform = state.Physics.GetLocalPhysicsTransform(value.Entity, value.Xform);
+                if (!CollisionManager.Overlaps(state.Shape, 0, value.Fixture.Shape, value.ChildIndex, state.Transform, intersectingTransform))
                 {
                     return true;
                 }
@@ -220,7 +219,7 @@ public sealed partial class EntityLookupSystem
                     anyFixture = true;
                     for (var i = 0; i < fixture.Shape.ChildCount; i++)
                     {
-                        if (state.Manifolds.TestOverlap(state.Shape, 0, fixture.Shape, i, state.Transform,
+                        if (CollisionManager.Overlaps(state.Shape, 0, fixture.Shape, i, state.Transform,
                                 intersectingTransform))
                         {
                             state.Intersecting.Add((value, comp));
@@ -285,7 +284,6 @@ public sealed partial class EntityLookupSystem
             shapeTransform,
             _fixtures,
             _physics,
-            _manifoldManager,
             query,
             _fixturesQuery,
             flags);
@@ -335,7 +333,7 @@ public sealed partial class EntityLookupSystem
             {
                 var intersectingTransform = state.Physics.GetPhysicsTransform(value.Entity);
 
-                if (!state.Manifolds.TestOverlap(state.Shape, 0, value.Fixture.Shape, value.ChildIndex,
+                if (!CollisionManager.Overlaps(state.Shape, 0, value.Fixture.Shape, value.ChildIndex,
                         state.Transform, intersectingTransform))
                 {
                     return true;
@@ -376,7 +374,7 @@ public sealed partial class EntityLookupSystem
                     anyFixture = true;
                     for (var i = 0; i < fixture.Shape.ChildCount; i++)
                     {
-                        if (state.Manifolds.TestOverlap(state.Shape, 0, fixture.Shape, i, state.Transform,
+                        if (CollisionManager.Overlaps(state.Shape, 0, fixture.Shape, i, state.Transform,
                                 intersectingTransform))
                         {
                             state.Found = true;
@@ -855,7 +853,6 @@ public sealed partial class EntityLookupSystem
         Transform Transform,
         FixtureSystem Fixtures,
         SharedPhysicsSystem Physics,
-        IManifoldManager Manifolds,
         EntityQuery<T> Query,
         EntityQuery<FixturesComponent> FixturesQuery,
         LookupFlags Flags
@@ -868,7 +865,6 @@ public sealed partial class EntityLookupSystem
         Transform Transform,
         FixtureSystem Fixtures,
         SharedPhysicsSystem Physics,
-        IManifoldManager Manifolds,
         EntityQuery<T> Query,
         EntityQuery<FixturesComponent> FixturesQuery,
         bool Sensors,

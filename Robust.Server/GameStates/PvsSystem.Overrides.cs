@@ -63,6 +63,7 @@ internal sealed partial class PvsSystem
         };
 
         var fromTick = session.FromTick;
+        session.ForcedBudget = _forcedBudget; // Lupine
 
         // Wolfgate: a session that holds the whole list only gets what changed; see PvsSystem.ForceDelta.cs.
         if (!TryAddForcedDelta(session, fromTick))
@@ -70,11 +71,9 @@ internal sealed partial class PvsSystem
             var curTick = _gameTiming.CurTick;
             foreach (ref var ent in CollectionsMarshal.AsSpan(_cachedForceOverride))
             {
-                ref var meta = ref _metadataMemory.GetRef(ent.Ptr.Index);
-                meta.Validate(ent.Meta);
-                AddEntity(session, ref ent, ref meta, fromTick);
+                AddForcedEntity(session, ref ent, fromTick); // Lupine: within net.pvs_forced_budget
                 if (_forceDelta)
-                    NoteForcedResult(session, ent.Ptr, curTick);
+                    NoteForcedResult(session, ent, curTick);
             }
         }
 
@@ -87,6 +86,7 @@ internal sealed partial class PvsSystem
 
         // Lupine: per-session force-send lists, with net.pvs_session_force_delta; see PvsSystem.SessionForceDelta.cs.
         AddSessionForced(session, fromTick, mask);
+        AddWaitingGrids(session, fromTick); // Lupine
     }
 
     private int RaiseExpandEvent(PvsSession session, GameTick fromTick)
@@ -180,6 +180,14 @@ internal sealed partial class PvsSystem
 
     private void CacheGlobalOverrides()
     {
+        // Lupine: only when something in the lists changed; see PvsSystem.OverrideCache.cs.
+        if (!AreOverridesStale())
+        {
+            UpdateForceDeltaChanges();
+            VerifyOverrideCache();
+            return;
+        }
+
         _cachedForceOverride.Clear();
         _forceOverrideSet.Clear();
         foreach (var uid in _pvsOverride.ForceSend)
@@ -191,11 +199,15 @@ internal sealed partial class PvsSystem
 
         _cachedGlobalOverride.Clear();
         _globalOverrideSet.Clear();
+        _globalOverrideParents.Clear(); // Lupine
         foreach (var uid in _pvsOverride.GlobalOverride)
         {
             CacheOverrideParents(uid, _cachedGlobalOverride, _globalOverrideSet, out var xform);
+            _globalOverrideParents.Add(uid); // Lupine
             CacheOverrideChildren(xform, _cachedGlobalOverride, _globalOverrideSet);
         }
+
+        OnOverridesCached(); // Lupine
     }
 
     private bool CacheOverrideParents(
@@ -236,6 +248,7 @@ internal sealed partial class PvsSystem
             if (set.Add(child))
                 list.Add(new(child, _metaQuery.GetComponent(child)));
 
+            _globalOverrideParents.Add(child); // Lupine
             CacheOverrideChildren(childXform, list, set);
         }
     }

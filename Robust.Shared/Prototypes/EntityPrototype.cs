@@ -331,6 +331,9 @@ namespace Robust.Shared.Prototypes
             var archetypeFrom = plan.ArchetypeFrom!;
             var archetypeTo = plan.ArchetypeTo!;
 
+            // Lupine: instead of growing it several times.
+            meta.NetComponents.EnsureCapacity(meta.NetComponents.Count + plan.NetComponents);
+
             for (var i = 0; i < regs.Length; i++)
             {
                 var reg = regs[i];

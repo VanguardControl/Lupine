@@ -96,7 +96,7 @@ internal sealed partial class PvsSystem
             {
                 var timer = _pvs.StartTimer(); // Lupine: session metrics
                 _pvs.ProcessQueuedAck(_pvs._toAck[index]);
-                StopTimer(AckSeconds, timer); // Lupine
+                StopTimer(AckPhase, timer); // Lupine
             }
             catch (Exception e)
             {

@@ -30,6 +30,9 @@ internal sealed class EntitySpawnPlan
 
     public readonly bool[] NoNetSync;
 
+    /// <summary>Lupine: how many of the components are networked.</summary>
+    public readonly int NetComponents;
+
     /// <summary>
     /// The archetype changes when spawning this prototype on a new entity.
     /// </summary>
@@ -55,6 +58,8 @@ internal sealed class EntitySpawnPlan
             if (entry.Component is ISerializationGenerated generated && entry.Component.GetType() == Registrations[i].Type)
                 Generated[i] = generated;
             NoNetSync[i] = !entry.Component.NetSyncEnabled;
+            if (Registrations[i].NetID != null)
+                NetComponents++;
             i++;
         }
     }

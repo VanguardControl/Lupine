@@ -8,6 +8,7 @@ using Robust.Shared.Map.Components;
 using Robust.Shared.Map.Enumerators;
 using Robust.Shared.Maths;
 using Robust.Shared.Physics;
+using Robust.Shared.Physics.Collision;
 using Robust.Shared.Physics.Collision.Shapes;
 using Robust.Shared.Physics.Shapes;
 using Transform = Robust.Shared.Physics.Transform;
@@ -615,22 +616,22 @@ public abstract partial class SharedMapSystem
             callback(mapEnt, mapGrid, ref state);
         }
 
-        var gridState = new GridQueryState<TShape, TState>(
-            callback,
-            state,
-            worldAABB,
-            shape,
-            transform,
-            gridTree.Tree,
-            this,
-            _transform,
-            approx);
+        // Lupine: the caller's state and the shape go along by reference. They were copied in, for every grid and out.
+        var gridState = new GridQueryState<TShape, TState>
+        {
+            Callback = callback,
+            State = ref state,
+            WorldAABB = ref worldAABB,
+            Shape = ref shape,
+            Transform = ref transform,
+            MapSystem = this,
+            Approximate = approx,
+        };
 
-        gridTree.Tree.Query(ref gridState, static (ref GridQueryState<TShape, TState> state, DynamicTree.Proxy proxy) =>
+        gridTree.Tree.QueryRef(ref gridState, static (ref GridQueryState<TShape, TState> state, in (EntityUid Uid, FixturesComponent Fixtures, MapGridComponent Grid) data) =>
         {
             // Even for approximate we'll check if any chunks roughly overlap.
-            var data = state.Tree.GetUserData(proxy);
-            var gridInvMatrix = state.TransformSystem.GetInvWorldMatrix(data.Uid);
+            var gridInvMatrix = state.MapSystem._transform.GetInvWorldMatrix(data.Uid);
             var localAABB = gridInvMatrix.TransformBox(state.WorldAABB);
 
             var overlappingChunks = state.MapSystem.GetLocalMapChunks(data.Uid, data.Grid, localAABB);
@@ -645,15 +646,8 @@ public abstract partial class SharedMapSystem
                 return true;
             }
 
-            var callbackState = state.State;
-            var result = state.Callback(data.Uid, data.Grid, ref callbackState);
-            state.State = callbackState;
-
-            return result;
+            return state.Callback(data.Uid, data.Grid, ref state.State);
         }, worldAABB);
-
-        // By-ref things
-        state = gridState.State;
     }
 
     /// <summary>
@@ -675,7 +669,7 @@ public abstract partial class SharedMapSystem
 
                 for (var j = 0; j < fixture.Shape.ChildCount; j++)
                 {
-                    if (_manifolds.TestOverlap(shape, 0, fixture.Shape, j, shapeTransform, gridTransform))
+                    if (CollisionManager.Overlaps(shape, 0, fixture.Shape, j, shapeTransform, gridTransform))
                     {
                         return true;
                     }
@@ -686,17 +680,16 @@ public abstract partial class SharedMapSystem
         return false;
     }
 
-    private record struct GridQueryState<TShape, TState>(
-        GridCallback<TState> Callback,
-        TState State,
-        Box2 WorldAABB,
-        TShape Shape,
-        Transform Transform,
-        B2DynamicTree<(EntityUid Uid, FixturesComponent Fixtures, MapGridComponent Grid)> Tree,
-        SharedMapSystem MapSystem,
-        SharedTransformSystem TransformSystem,
-        bool Approximate
-    ) where TShape : IPhysShape;
+    private ref struct GridQueryState<TShape, TState> where TShape : IPhysShape
+    {
+        public GridCallback<TState> Callback;
+        public ref TState State;
+        public ref readonly Box2 WorldAABB;
+        public ref readonly TShape Shape;
+        public ref readonly Transform Transform;
+        public SharedMapSystem MapSystem;
+        public bool Approximate;
+    }
 }
 
 public delegate bool GridCallback(EntityUid gridUid, MapGridComponent gridComp);

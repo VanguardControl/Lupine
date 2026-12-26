@@ -1,12 +1,15 @@
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Robust.Server;
 using Robust.Server.GameStates;
 using Robust.Shared;
 using Robust.Shared.Configuration;
 using Robust.Shared.GameObjects;
+using Robust.Shared.IoC;
 using Robust.Shared.Map;
 using Robust.Shared.Player;
+using Robust.Shared.Reflection;
 
 namespace Robust.UnitTesting.Server.GameStates;
 
@@ -78,5 +81,62 @@ public sealed class PvsSessionMetricsTest : RobustIntegrationTest
 
             Assert.That(PvsSystem.AckLagSamples, Is.GreaterThan(lagSamples), "no ack lag recorded");
         });
+    }
+
+    /// <summary>
+    /// With metrics on, sampled ticks count what each system, each part of the tick and the PVS work allocate.
+    /// </summary>
+    [Test]
+    public async Task SampledTicksCountAllocations()
+    {
+        var options = new ServerIntegrationOptions();
+        options.BeforeStart += () =>
+            IoCManager.Resolve<IEntitySystemManager>().LoadExtraSystemType<AllocatingTestSystem>();
+        await using var pair = await StartConnectedPair(options);
+        var (client, server) = pair;
+
+        // Set directly: the cvar would also open the metrics endpoint.
+        var systems = (EntitySystemManager) server.ResolveDependency<IEntitySystemManager>();
+        var confMan = server.ResolveDependency<IConfigurationManager>();
+        await RunTicksSync(server, client, 5);
+        await server.WaitPost(() =>
+        {
+            systems.MetricsEnabled = true;
+            confMan.SetCVar(CVars.MetricsAllocationSampleInterval, 0);
+
+            // Only players in the game are sent states.
+            var map = server.System<SharedMapSystem>().CreateMap();
+            var player = server.EntMan.SpawnEntity(null, new EntityCoordinates(map, default));
+            var session = server.PlayerMan.Sessions.First();
+            server.PlayerMan.SetAttachedEntity(session, player);
+            server.PlayerMan.JoinGame(session);
+        });
+
+        await RunTicksSync(server, client, 5);
+        Assert.That(EntitySystemManager.SystemBytesAllocated(nameof(AllocatingTestSystem)), Is.Zero,
+            "counted while sampling is off");
+
+        await server.WaitPost(() => confMan.SetCVar(CVars.MetricsAllocationSampleInterval, 4));
+        await RunTicksSync(server, client, 20);
+
+        // Five ticks in twenty, each with one array and its header.
+        const int size = AllocatingTestSystem.Size;
+        Assert.That(EntitySystemManager.SystemBytesAllocated(nameof(AllocatingTestSystem)),
+            Is.InRange(size * 4, size * 5 + 5 * 1024));
+        Assert.That(BaseServer.AreaBytesAllocated("Entities"), Is.GreaterThanOrEqualTo(size * 4));
+        Assert.That(BaseServer.AreaBytesAllocated("Process"), Is.GreaterThanOrEqualTo(size * 4));
+        Assert.That(PvsSystem.SessionBytesAllocated("build"), Is.GreaterThan(0));
+    }
+
+    [Reflect(false)]
+    public sealed class AllocatingTestSystem : EntitySystem
+    {
+        public const int Size = 50_000;
+        public byte[]? Last;
+
+        public override void Update(float frameTime)
+        {
+            Last = new byte[Size];
+        }
     }
 }

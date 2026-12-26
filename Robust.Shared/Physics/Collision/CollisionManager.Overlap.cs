@@ -23,6 +23,27 @@ internal sealed partial class CollisionManager
         where T : IPhysShape
         where U : IPhysShape
     {
+        // Lupine: see CollisionManager.OverlapFast.cs.
+        if (TestOverlapFast(in shapeA, shapeB, in xfA, in xfB, ignoreShapeSkin) is { } overlaps)
+            return overlaps;
+
+        return TestOverlapGjk(shapeA, indexA, shapeB, indexB, in xfA, in xfB, ignoreShapeSkin);
+    }
+
+    /// <summary>
+    /// Lupine: the exact test, for shapes too close for <see cref="TestOverlapFast"/>.
+    /// </summary>
+    internal static bool TestOverlapGjk<T, U>(
+        T shapeA,
+        int indexA,
+        U shapeB,
+        int indexB,
+        in Transform xfA,
+        in Transform xfB,
+        bool ignoreShapeSkin = false)
+        where T : IPhysShape
+        where U : IPhysShape
+    {
         var input = new DistanceInput();
 
         input.ProxyA.Set(in shapeA, indexA);

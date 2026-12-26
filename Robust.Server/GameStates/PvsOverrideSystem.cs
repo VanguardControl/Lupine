@@ -26,6 +26,12 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     internal Dictionary<ICommonSession, HashSet<EntityUid>> SessionForceSend = new();
 
     /// <summary>
+    /// Lupine: bumped on every change to <see cref="GlobalOverride"/> or <see cref="ForceSend"/>, so PVS rebuilds what it
+    /// makes from them only then; see PvsSystem.OverrideCache.cs.
+    /// </summary>
+    internal int GlobalVersion { get; private set; }
+
+    /// <summary>
     /// Lupine: bumped on every change to a session's force-send set, so PVS rebuilds that session's cached copy only
     /// then; see PvsSystem.SessionForceDelta.cs.
     /// </summary>
@@ -138,8 +144,9 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
         if (!_hasOverride.Remove(uid))
             return;
 
-        ForceSend.Remove(uid);
-        GlobalOverride.Remove(uid);
+        if (ForceSend.Remove(uid) | GlobalOverride.Remove(uid))
+            GlobalVersion++; // Lupine
+
         foreach (var (session, set) in SessionOverrides)
         {
             if (set.Remove(uid) && set.Count == 0)
@@ -165,8 +172,11 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     {
         base.AddGlobalOverride(uid);
 
-        if (GlobalOverride.Add(uid))
-            _hasOverride.Add(uid);
+        if (!GlobalOverride.Add(uid))
+            return;
+
+        _hasOverride.Add(uid);
+        GlobalVersion++; // Lupine
     }
 
     /// <summary>
@@ -176,7 +186,9 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     {
         base.RemoveGlobalOverride(uid);
 
-        GlobalOverride.Remove(uid);
+        if (GlobalOverride.Remove(uid))
+            GlobalVersion++; // Lupine
+
         // Not bothering to clear _hasOverride, as we'd have to check all the other collections, and at that point we
         // might as well just do that when the entity gets deleted anyways.
     }
@@ -191,13 +203,18 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     /// </remarks>
     public void AddForceSend(EntityUid uid)
     {
-        if (ForceSend.Add(uid))
-            _hasOverride.Add(uid);
+        if (!ForceSend.Add(uid))
+            return;
+
+        _hasOverride.Add(uid);
+        GlobalVersion++; // Lupine
     }
 
     public void RemoveForceSend(EntityUid uid)
     {
-        ForceSend.Remove(uid);
+        if (ForceSend.Remove(uid))
+            GlobalVersion++; // Lupine
+
         // Not bothering to clear _hasOverride, as we'd have to check all the other collections, and at that point we
         // might as well just do that when the entity gets deleted anyways.
     }

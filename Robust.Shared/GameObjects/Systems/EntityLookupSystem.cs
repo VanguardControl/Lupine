@@ -73,7 +73,6 @@ public record struct WorldAABBEvent
 public sealed partial class EntityLookupSystem : EntitySystem
 {
     [Dependency] private Robust.Shared.Configuration.IConfigurationManager _cfg = default!;
-    [Dependency] private IManifoldManager _manifoldManager = default!;
 
     /// <summary>
     /// Wolfgate: metres added around a fixture's exact box to make the fat box stored in the broadphase tree.

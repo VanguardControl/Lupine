@@ -15,6 +15,9 @@ internal sealed partial class PvsSystem
         if (ev.OnlyRotation)
             return;
 
+        if (ev.ParentChanged)
+            CheckOverrideParent(ev.Entity.Owner, ev.OldPosition.EntityId, ev.NewPosition.EntityId); // Lupine
+
         UpdatePosition(ev.Entity.Owner, ev.Entity.Comp1, ev.Entity.Comp2, ev.OldPosition.EntityId);
     }
 
@@ -23,6 +26,7 @@ internal sealed partial class PvsSystem
         if (component.ParentUid == EntityUid.Invalid)
             return;
 
+        CheckOverrideParent(uid, EntityUid.Invalid, component.ParentUid); // Lupine
         UpdatePosition(uid, component, MetaData(uid), EntityUid.Invalid);
     }
 
@@ -33,6 +37,7 @@ internal sealed partial class PvsSystem
         _deletedEntities.Add(meta.NetEntity);
         _deletedTick.Add(_gameTiming.CurTick);
         AddSessionDeletion(meta);
+        CheckOverrideParent(ev.Entity.Owner, EntityUid.Invalid, EntityUid.Invalid); // Lupine
         RemoveEntityFromChunk(ev.Entity.Owner, meta);
     }
 

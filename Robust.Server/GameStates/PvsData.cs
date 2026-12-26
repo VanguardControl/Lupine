@@ -232,7 +232,7 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
 
     /// <summary>
     /// Range-limited roots the leave job evicted from this client. Everything the client holds under them is evicted on
-    /// the main thread before the next state is built; see <see cref="PvsSystem.EvictRootDescendants"/>.
+    /// the session's thread before its next state is built; see <see cref="PvsSystem.EvictRootDescendants"/>.
     /// </summary>
     public readonly List<NetEntity> EvictedRoots = new();
 
@@ -252,16 +252,39 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     public readonly Stack<TransformComponent> EvictStack = new();
 
     /// <summary>
-    /// Last tick whose state left out a force-sent entity. Until the client acks a later state it may not hold the
+    /// Last tick whose state left out a force-sent entity that isn't in <see cref="ForceWaiting"/>. Until the client acks a later state it may not hold the
     /// whole force-send list, so it takes the full walk; see PvsSystem.ForceDelta.cs.
     /// </summary>
     public GameTick ForceIncomplete;
 
     /// <summary>
     /// Lupine: stopwatch ticks this session's state took to build and serialise last tick, so the next tick starts the
-    /// most expensive sessions first; see PvsSystem.MainThread.cs.
+    /// most expensive sessions first; see PvsSystem.MainThread.cs. The highest value before a full state.
     /// </summary>
-    public long SerializeCost;
+    public long SerializeCost = long.MaxValue;
+
+    /// <summary>
+    /// Lupine: what is left of <see cref="CVars.NetPvsForcedBudget"/> for the state being built; see
+    /// PvsSystem.ForcedBudget.cs.
+    /// </summary>
+    public int ForcedBudget;
+
+    /// <summary>
+    /// Lupine: force-sent grids that the client isn't known to have yet, those already sent but not acked included.
+    /// </summary>
+    public readonly HashSet<EntityUid> ForceWaiting = new();
+
+    /// <summary>Lupine: grids near any of this session's viewers this tick, whether or not they have PVS chunks.</summary>
+    public readonly HashSet<EntityUid> ViewGrids = new();
+
+    /// <summary>Lupine: scratch collections for <see cref="ForceWaiting"/>.</summary>
+    public readonly List<(float Distance, EntityUid Uid)> ForceQueue = new();
+
+    /// <inheritdoc cref="ForceQueue"/>
+    public readonly HashSet<EntityUid> JoinedSet = new();
+
+    /// <inheritdoc cref="ForceQueue"/>
+    public readonly Stack<EntityUid> JoinedStack = new();
 
     /// <summary>
     /// Lupine: scratch list for the grids near one of this session's viewers, so sessions can gather chunks in

@@ -36,7 +36,11 @@ internal sealed partial class PvsSystem
     /// <summary>Live entities that dropped out of the force-send list this tick.</summary>
     private readonly List<Entity<MetaDataComponent>> _forceDropped = new();
 
-    private void OnForceDeltaChanged(bool value) => _forceDelta = value;
+    private void OnForceDeltaChanged(bool value)
+    {
+        _forceDelta = value;
+        _overridesStale = true; // The held list below is only filled while this is on.
+    }
 
     /// <summary>
     /// Rebuilds the change list for this tick. Runs on the main thread after the force-send cache is rebuilt and
@@ -92,6 +96,35 @@ internal sealed partial class PvsSystem
     }
 
     /// <summary>
+    /// Lupine: <see cref="UpdateForceDelta"/> for a tick on which the force-send list is the same as on the last one, so
+    /// nothing joined or dropped out and what is held is the same.
+    /// </summary>
+    private void UpdateForceDeltaChanges()
+    {
+        var cur = _gameTiming.CurTick;
+        var windowStart = cur.Value > DirtyBufferSize ? new GameTick(cur.Value - DirtyBufferSize) : GameTick.Zero;
+
+        _forceRecent.Clear();
+        _forceDropped.Clear();
+
+        foreach (ref var ent in CollectionsMarshal.AsSpan(_cachedForceOverride))
+        {
+            var changed = _metadataMemory.GetRef(ent.Ptr.Index).LastModifiedTick;
+
+            if (_forceJoined.Count > 0 && _forceJoined.TryGetValue(ent.Uid, out var joined))
+            {
+                if (joined <= windowStart)
+                    _forceJoined.Remove(ent.Uid);
+                else if (joined > changed)
+                    changed = joined;
+            }
+
+            if (changed > windowStart)
+                _forceRecent.Add((ent, changed));
+        }
+    }
+
+    /// <summary>
     /// Adds only the force-sent entities that changed since the session's acked state. False if the session has to
     /// take the full walk.
     /// </summary>
@@ -116,10 +149,8 @@ internal sealed partial class PvsSystem
             if (entry.Changed <= fromTick)
                 continue;
 
-            ref var meta = ref _metadataMemory.GetRef(entry.Ent.Ptr.Index);
-            meta.Validate(entry.Ent.Meta);
-            AddEntity(session, ref entry.Ent, ref meta, fromTick);
-            NoteForcedResult(session, entry.Ent.Ptr, cur);
+            AddForcedEntity(session, ref entry.Ent, fromTick); // Lupine: within net.pvs_forced_budget
+            NoteForcedResult(session, entry.Ent, cur);
         }
 
         // A held entity that is re-sent after a quiet spell looks like one entering view. Only count the new ones
@@ -131,11 +162,12 @@ internal sealed partial class PvsSystem
 
     /// <summary>
     /// A force-sent entity that did not make it into this state (held back after an eviction) leaves the session
-    /// without the full list until it acks a later state.
+    /// without the full list until it acks a later state. Lupine: except for a waiting grid, which is tried again every
+    /// tick on its own; see PvsSystem.ForcedBudget.cs.
     /// </summary>
-    private void NoteForcedResult(PvsSession session, PvsIndex index, GameTick cur)
+    private void NoteForcedResult(PvsSession session, in PvsChunk.ChunkEntity ent, GameTick cur)
     {
-        if (session.DataMemory.GetRef(index.Index).LastSeen != cur)
+        if (session.DataMemory.GetRef(ent.Ptr.Index).LastSeen != cur && !session.ForceWaiting.Contains(ent.Uid))
             session.ForceIncomplete = cur;
     }
 

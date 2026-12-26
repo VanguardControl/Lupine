@@ -2084,6 +2084,90 @@ namespace Robust.Shared.Physics
             }
         }
 
+        /// <summary>
+        /// Lupine: as <see cref="QueryCallback{TState}"/>, but with what the leaf holds, and for states that hold a reference
+        /// to the caller's state. A state copied in and out costs a GC write barrier for every reference in it.
+        /// </summary>
+        internal delegate bool RefQueryCallback<TState>(ref TState state, in T value) where TState : allows ref struct;
+
+        /// <summary>
+        /// Lupine: calls <paramref name="callback"/> for every leaf that intersects the box, in the same order as
+        /// <see cref="Query{TState}(ref TState, QueryCallback{TState}, in Box2)"/>, until it returns false.
+        /// </summary>
+        internal void QueryRef<TState>(ref TState state, RefQueryCallback<TState> callback, in Box2 aabb)
+            where TState : allows ref struct
+        {
+            var stack = new GrowableStack<Proxy>(stackalloc Proxy[256]);
+            stack.Push(_root);
+
+            var nodes = _nodes;
+            while (stack.GetCount() != 0)
+            {
+                var nodeId = stack.Pop();
+                if (nodeId == Proxy.Free)
+                    continue;
+
+                ref var node = ref nodes[nodeId];
+                if (!node.Aabb.Intersects(aabb))
+                    continue;
+
+                if (!node.IsLeaf)
+                {
+                    stack.Push(node.Child1);
+                    stack.Push(node.Child2);
+                    continue;
+                }
+
+                // The callback gets a copy, as it may change the tree.
+                var value = node.UserData;
+                if (!callback(ref state, in value))
+                    return;
+            }
+        }
+
+        /// <summary>
+        /// Lupine: calls <paramref name="callback"/> for every leaf that intersects the box and, unless
+        /// <paramref name="approx"/> is set, whose own box does as well.
+        /// </summary>
+#pragma warning disable CS8714 // Only trees of a DynamicTree<T>, or of fixture proxies, call this.
+        internal void QueryAabb<TState>(
+            ref TState state,
+            DynamicTree<T>.QueryCallbackDelegate<TState> callback,
+            in Box2 aabb,
+            bool approx,
+            DynamicTree<T>.ExtractAabbDelegate extract)
+#pragma warning restore CS8714
+        {
+            var stack = new GrowableStack<Proxy>(stackalloc Proxy[256]);
+            stack.Push(_root);
+
+            var nodes = _nodes;
+            while (stack.GetCount() != 0)
+            {
+                var nodeId = stack.Pop();
+                if (nodeId == Proxy.Free)
+                    continue;
+
+                ref var node = ref nodes[nodeId];
+                if (!node.Aabb.Intersects(aabb))
+                    continue;
+
+                if (!node.IsLeaf)
+                {
+                    stack.Push(node.Child1);
+                    stack.Push(node.Child2);
+                    continue;
+                }
+
+                var value = node.UserData;
+                if (!approx && !extract(in value).Intersects(aabb))
+                    continue;
+
+                if (!callback(ref state, in value))
+                    return;
+            }
+        }
+
         public delegate void FastQueryCallback(ref T userData);
 
         public void FastQuery(ref Box2 aabb, FastQueryCallback callback)

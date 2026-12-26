@@ -22,7 +22,6 @@ namespace Robust.Shared.GameObjects
     {
         [Dependency] private ITileDefinitionManager _tileMan = default!;
         [Dependency] private IGameTiming _timing = default!;
-        [Dependency] private IManifoldManager _manifolds = default!;
         [Dependency] private INetManager _netManager = default!;
         [Dependency] private FixtureSystem _fixtures = default!;
         [Dependency] private SharedPhysicsSystem _physics = default!;

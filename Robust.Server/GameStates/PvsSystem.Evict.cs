@@ -22,34 +22,130 @@ namespace Robust.Server.GameStates;
 // entity's whole held subtree at once, so no child is left to be sent while its parent is held back.
 internal sealed partial class PvsSystem
 {
-    private readonly Stack<TransformComponent> _evictStack = new();
+    /// <summary>
+    /// Entities <see cref="EvictRootDescendants"/> looks at by going down from the roots before it changes to going up
+    /// from what the client holds. A planet's grid has over 100,000 entities, of which a client holds a few thousand.
+    /// </summary>
+    internal const int EvictWalkLimit = 2048;
 
     /// <summary>
     /// Evicts everything a client holds under each range-limited root the leave job evicted from it, so the client
-    /// deletes those entities with the root and gets them as new on return. Runs on the main thread once the leave job
-    /// has finished and before states are built; the eviction rides in the state about to be built.
+    /// deletes those entities with the root and gets them as new on return. Runs on the session's own thread, before its
+    /// state is built, which is the state the eviction rides in.
     /// </summary>
-    private void EvictRootDescendants()
+    internal void EvictRootDescendants(PvsSession session)
     {
+        if (session.EvictedRoots.Count == 0)
+            return;
+
         var curTick = _gameTiming.CurTick;
-        foreach (var session in _sessions)
+        var evicted = 0;
+        var limit = EvictWalkLimit;
+        var stack = session.EvictStack;
+        stack.Clear();
+
+        foreach (var root in session.EvictedRoots)
         {
-            if (session.EvictedRoots.Count == 0)
+            // A root deleted on the server lists its descendants in the session's deletion history.
+            if (TryGetEntity(root, out var uid) && _xformQuery.TryGetComponent(uid, out var xform))
+                stack.Push(xform);
+        }
+
+        evicted += EvictDescendants(session, curTick, stack, skipForceHeld: false, ref limit);
+
+        // Too many to go through: what is left of the subtrees is on the stack.
+        if (stack.Count > 0)
+            evicted += EvictHeldUnder(session, curTick, stack);
+
+        stack.Clear();
+        session.EvictedRoots.Clear();
+
+        if (evicted > 0)
+            Log.Debug($"Evicted {evicted} entities under range-limited roots from {session.Session}");
+    }
+
+    /// <summary>
+    /// Evicts everything this client holds under the given entities, as <see cref="EvictDescendants"/> does, but by
+    /// going through what the client holds. The cost depends on that and the size of the entity table, not on how many
+    /// entities there are under the roots.
+    /// </summary>
+    private int EvictHeldUnder(PvsSession session, GameTick tick, Stack<TransformComponent> roots)
+    {
+        var under = new Dictionary<EntityUid, int>(roots.Count);
+        foreach (var root in roots)
+        {
+            under[root.Owner] = 0;
+        }
+
+        var found = new List<(int Depth, int Index)>();
+        var deepest = 0;
+        var data = session.DataMemory.GetSpan();
+        var size = Math.Min(data.Length, _metadataMemory.CurrentSize);
+
+        for (var i = 0; i < size; i++)
+        {
+            // Never sent to this client, already evicted from it, or a free slot, which is zeroed.
+            ref var entry = ref data[i];
+            if (entry.LastSeen == GameTick.Zero || entry.LastSeen == tick)
                 continue;
 
-            var evicted = 0;
-            foreach (var root in session.EvictedRoots)
+            ref var meta = ref _metadataMemory.GetRef(i);
+            if (meta.LifeStage >= EntityLifeStage.Terminating
+                || !TryGetEntity(meta.NetEntity, out var uid)
+                || !_xformQuery.TryGetComponent(uid, out var xform))
             {
-                // A root deleted on the server lists its descendants in the session's deletion history.
-                if (TryGetEntity(root, out var uid) && _xformQuery.TryGetComponent(uid, out var xform))
-                    evicted += EvictDescendants(session, xform, curTick, _evictStack, skipForceHeld: false);
+                continue;
             }
 
-            session.EvictedRoots.Clear();
+            var depth = GetDepthUnder(xform.ParentUid, under);
+            if (depth < 0)
+                continue;
 
-            if (evicted > 0)
-                Log.Debug($"Evicted {evicted} entities under range-limited roots from {session.Session}");
+            found.Add((depth, i));
+            deepest = Math.Max(deepest, depth);
         }
+
+        // Parents before their children, as going down the tree gives them. The state lists evictions from the last to
+        // the first, so the client deletes children first and has nothing to detach from a parent it is deleting.
+        for (var level = 0; level <= deepest; level++)
+        {
+            foreach (var (depth, index) in found)
+            {
+                if (depth != level)
+                    continue;
+
+                session.Evicted.Add((_metadataMemory.GetRef(index).NetEntity, tick));
+                data[index] = new PvsData { Evicted = tick };
+            }
+        }
+
+        return found.Count;
+    }
+
+    /// <summary>
+    /// How many levels an entity is below the nearest of the roots, which are in <paramref name="known"/> with 0, or -1 if
+    /// it isn't under any. Results are kept in <paramref name="known"/>.
+    /// </summary>
+    private int GetDepthUnder(EntityUid uid, Dictionary<EntityUid, int> known)
+    {
+        if (!uid.IsValid())
+            return -1;
+
+        if (known.TryGetValue(uid, out var depth))
+            return depth;
+
+        // Deleting an entity takes its descendants along, through the session's deletion history.
+        depth = _xformQuery.TryGetComponent(uid, out var xform)
+                && _metaQuery.TryGetComponent(uid, out var meta)
+                && meta.EntityLifeStage < EntityLifeStage.Terminating
+            ? GetDepthUnder(xform.ParentUid, known)
+            : -1;
+
+        if (depth >= 0)
+            depth++;
+
+        known[uid] = depth;
+        return depth;
     }
 
     /// <summary>
@@ -59,12 +155,26 @@ internal sealed partial class PvsSystem
     private int EvictDescendants(PvsSession session, TransformComponent root, GameTick tick,
         Stack<TransformComponent> stack, bool skipForceHeld)
     {
-        var evicted = 0;
         stack.Clear();
         stack.Push(root);
+        var limit = int.MaxValue;
+        return EvictDescendants(session, tick, stack, skipForceHeld, ref limit);
+    }
 
-        while (stack.TryPop(out var xform))
+    /// <summary>
+    /// Evicts everything this client holds under the entities on the stack. Stops at one that has more children than
+    /// are left of <paramref name="limit"/>; the stack then has the entities still to be gone through.
+    /// </summary>
+    private int EvictDescendants(PvsSession session, GameTick tick, Stack<TransformComponent> stack, bool skipForceHeld,
+        ref int limit)
+    {
+        var evicted = 0;
+
+        while (stack.TryPeek(out var xform) && xform.ChildCount <= limit)
         {
+            stack.Pop();
+            limit -= xform.ChildCount;
+
             var children = xform.ChildEnumerator;
             while (children.MoveNext(out var child))
             {

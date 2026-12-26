@@ -779,9 +779,14 @@ namespace Robust.Server
         private void Input(FrameEventArgs args)
         {
             using var _ = TickUsage.WithLabels("Inputs").NewTimer();
+            using var allocations = CountAllocations("Inputs"); // Lupine
             _systemConsole.UpdateInput();
 
-            _network.ProcessPackets();
+            using (CountAllocations("Network")) // Lupine
+            {
+                _network.ProcessPackets();
+            }
+
             _taskManager.ProcessPendingTasks();
 
             _modLoader.BroadcastUpdate(ModUpdateLevel.InputPostEngine, args);
@@ -805,28 +810,37 @@ namespace Robust.Server
             }
 
             using (TickUsage.WithLabels("Timers").NewTimer())
+            using (CountAllocations("Timers")) // Lupine
             {
                 _consoleHost.CommandBufferExecute();
                 _timerManager.UpdateTimers(frameEventArgs);
             }
 
             using (TickUsage.WithLabels("AsyncTasks").NewTimer())
+            using (CountAllocations("AsyncTasks")) // Lupine
             {
                 _taskManager.ProcessPendingTasks();
             }
 
             // Pass Histogram into the IEntityManager.Update so it can do more granular measuring.
-            _entityManager.TickUpdate(frameEventArgs.DeltaSeconds, noPredictions: false, TickUsage);
+            using (CountAllocations("Entities")) // Lupine
+            {
+                _entityManager.TickUpdate(frameEventArgs.DeltaSeconds, noPredictions: false, TickUsage);
+            }
 
             using (TickUsage.WithLabels("PostEngine").NewTimer())
+            using (CountAllocations("PostEngine")) // Lupine
             {
                 _modLoader.BroadcastUpdate(ModUpdateLevel.PostEngine, frameEventArgs);
             }
 
             using (TickUsage.WithLabels("GameState").NewTimer())
+            using (CountAllocations("GameState")) // Lupine
             {
                 _stateManager.SendGameStateUpdate();
             }
+
+            UpdateAllocationSampling(); // Lupine
         }
 
         private void FrameUpdate(FrameEventArgs frameEventArgs)

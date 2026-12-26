@@ -167,11 +167,12 @@ internal sealed partial class PvsSystem
         {
             session.Chunks.Clear();
             session.ChunkSet.Clear();
+            session.ViewGrids.Clear(); // Lupine
             GetSessionViewers(session);
 
             foreach (var eye in session.Viewers)
             {
-                GetVisibleChunks(eye, session.ChunkSet);
+                GetVisibleChunks(eye, session.ChunkSet, session.ViewGrids);
             }
         }
         DebugTools.Assert(_dirtyChunks.ToHashSet().Count == _dirtyChunks.Count);
@@ -197,10 +198,11 @@ internal sealed partial class PvsSystem
     /// <summary>
     /// Get the chunks visible to a single entity and add them to a player's set of visible chunks.
     /// </summary>
+    /// <param name="viewGrids">Lupine: every grid near the viewer is added to this.</param>
     /// <param name="grids">Lupine: scratch list for nearby grids; a session's own when sessions run in parallel.</param>
     /// <param name="queue">Lupine: false when gathering in parallel; the chunks are queued in a serial merge.</param>
     private void GetVisibleChunks(Entity<TransformComponent, EyeComponent?> eye,
-        HashSet<PvsChunk> chunks, List<Entity<MapGridComponent>>? grids = null, bool queue = true)
+        HashSet<PvsChunk> chunks, HashSet<EntityUid> viewGrids, List<Entity<MapGridComponent>>? grids = null, bool queue = true)
     {
         var (viewPos, range, mapUid) = CalcViewBounds(eye);
         if (mapUid is not {} map)
@@ -221,6 +223,8 @@ internal sealed partial class PvsSystem
 
         foreach (var (grid, _) in gridList)
         {
+            viewGrids.Add(grid); // Lupine
+
             if (!_chunkSets.TryGetValue(grid, out var gridChunks) || gridChunks.Count == 0)
                 continue;
 

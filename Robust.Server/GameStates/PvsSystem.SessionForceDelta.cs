@@ -51,7 +51,7 @@ internal sealed partial class PvsSystem
 
             foreach (var uid in sessionForce!)
             {
-                RecursivelyAddOverride(session, uid, fromTick, addChildren: false, mask);
+                AddSessionForcedEntity(session, uid, fromTick, mask);
             }
 
             return;
@@ -68,7 +68,7 @@ internal sealed partial class PvsSystem
         {
             foreach (var uid in session.ForceUncached)
             {
-                RecursivelyAddOverride(session, uid, fromTick, addChildren: false, mask);
+                AddSessionForcedEntity(session, uid, fromTick, mask);
             }
 
             foreach (var ent in session.ForceCache)
@@ -80,8 +80,8 @@ internal sealed partial class PvsSystem
                 if (changed <= fromTick)
                     continue;
 
-                RecursivelyAddOverride(session, ent.Uid, fromTick, addChildren: false, mask);
-                NoteForcedResult(session, ent.Ptr, cur);
+                AddSessionForcedEntity(session, ent.Uid, fromTick, mask);
+                NoteForcedResult(session, ent, cur);
             }
 
             return;
@@ -90,12 +90,12 @@ internal sealed partial class PvsSystem
         // The stock walk: everything goes, so the client holds the whole list once it acks this state.
         foreach (var uid in sessionForce!)
         {
-            RecursivelyAddOverride(session, uid, fromTick, addChildren: false, mask);
+            AddSessionForcedEntity(session, uid, fromTick, mask);
         }
 
         foreach (var ent in session.ForceCache)
         {
-            NoteForcedResult(session, ent.Ptr, cur);
+            NoteForcedResult(session, ent, cur);
         }
     }
 
