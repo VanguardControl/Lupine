@@ -6,6 +6,7 @@ using System.Numerics;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
 using Robust.Shared.Maths;
+using Robust.Shared.Timing;
 using Robust.Shared.Utility;
 
 namespace Robust.Server.GameStates;
@@ -53,6 +54,9 @@ internal sealed class PvsChunk
     /// Lupine: deleted or terminating entities that <see cref="PopulateContents"/> left out of <see cref="Contents"/>.
     /// </summary>
     public readonly List<EntityUid> Dead = new();
+
+    /// <summary>Lupine: the last tick on which <see cref="Contents"/> was filled in.</summary>
+    public GameTick Populated;
 
     /// <summary>
     /// The unique location identifier for this chunk.

@@ -84,8 +84,7 @@ internal sealed partial class PvsSystem
 
         var timer = StartTimer(); // Lupine: session metrics
         var state = ComputeSessionState(data);
-        StopTimer(BuildPhase, timer); // Lupine
-        RecordBuiltState(data); // Lupine
+        RecordBuiltState(data, StopTimer(BuildPhase, timer)); // Lupine
         DebugTools.AssertEqual(data.StateStream, null);
 
         // PVS benchmarks use dummy sessions.
@@ -95,7 +94,7 @@ internal sealed partial class PvsSystem
             timer = StartTimer(); // Lupine
             data.StateStream = RobustMemoryManager.GetMemoryStream();
             _serializer.SerializeDirect(data.StateStream, state);
-            StopTimer(SerializePhase, timer); // Lupine
+            data.Built.SerializeTime = StopTimer(SerializePhase, timer); // Lupine
         }
 
         // Lupine: only once nothing can fail any more; OnSessionStateFailed has its own rule.

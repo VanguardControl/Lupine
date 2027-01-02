@@ -72,13 +72,16 @@ internal sealed partial class PvsSystem
 
         _parallelMgr.ProcessNow(_serializeJob, count);
 
-        long slowest = 0;
+        PvsSession? slowest = null;
         foreach (var session in _sessions)
         {
-            slowest = Math.Max(slowest, session.SerializeCost);
+            if (slowest == null || session.SerializeCost > slowest.SerializeCost)
+                slowest = session;
         }
 
-        SlowestSession.Observe(Stopwatch.GetElapsedTime(0, slowest).TotalSeconds);
+        SlowestSession.Observe(Stopwatch.GetElapsedTime(0, slowest?.SerializeCost ?? 0).TotalSeconds);
+        if (slowest != null)
+            RecordSlowestSession(slowest);
     }
 
     /// <summary>

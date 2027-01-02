@@ -44,15 +44,8 @@ internal sealed partial class PvsSystem
         if (chunk.Map.Owner != chunk.Root.Owner && !AddEntity(session, chunk.Root, fromTick))
             return;
 
-        // Get the number of entities to send (i.e., basic LOD restrictions)
-        // We add chunk-size here so that its consistent with the normal PVS range setting.
-        // I.e., distance here is the Chebyshev distance to the centre of each chunk, but the normal pvs range only
-        // required that the chunk be touching the box, not the centre.
-        var count = distance <=  (_viewSize + ChunkSize) / 2
-            ? chunk.Contents.Count
-            : chunk.LodCounts[0];
-
         // Send entities on the chunk.
+        var count = GetSentCount(chunk, distance); // Lupine: shared with PvsSystem.ViewMetrics.cs
         var span = CollectionsMarshal.AsSpan(chunk.Contents)[..count];
         foreach (ref var ent in span)
         {

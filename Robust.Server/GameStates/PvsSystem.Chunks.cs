@@ -65,6 +65,7 @@ internal sealed partial class PvsSystem
         try
         {
             chunk.PopulateContents(_metaQuery, _xformQuery);
+            chunk.Populated = _gameTiming.CurTick;
             if (chunk.Dead.Count != 0)
                 LogDeadEntities(chunk);
 

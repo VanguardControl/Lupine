@@ -275,6 +275,18 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     /// </summary>
     public long SerializeCost = long.MaxValue;
 
+    /// <summary>Lupine: what this session's last state held; see PvsSystem.ViewMetrics.cs.</summary>
+    public PvsBuiltState Built;
+
+    /// <summary>
+    /// Lupine: the chunks in view on <see cref="SampledTick"/> and how many entities of each were sent, until the next
+    /// tick is set against them; see PvsSystem.ViewMetrics.cs.
+    /// </summary>
+    public readonly Dictionary<PvsChunk, int> SampledChunks = new();
+
+    /// <inheritdoc cref="SampledChunks"/>
+    public GameTick SampledTick;
+
     /// <summary>
     /// Lupine: what is left of <see cref="CVars.NetPvsForcedBudget"/> for the state being built; see
     /// PvsSystem.ForcedBudget.cs.
@@ -462,6 +474,21 @@ internal struct PvsMetadataFreeLink
     // We offset the NextFree to be at the end of the struct.
     // This is so that it overlaps with the debug Marker field of PvsMetadata instead of real data.
     public PvsIndex NextFree;
+}
+
+/// <summary>
+/// Lupine: what a state held and the stopwatch ticks it took; see PvsSystem.ViewMetrics.cs.
+/// </summary>
+internal struct PvsBuiltState
+{
+    public GameTick Tick;
+    public bool Full;
+    public int InView;
+    public int States;
+    public int Entering;
+    public int New;
+    public long BuildTime;
+    public long SerializeTime;
 }
 
 /// <summary>

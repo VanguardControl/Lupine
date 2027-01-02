@@ -100,13 +100,20 @@ internal sealed partial class PvsSystem
             _sampleAllocations ? GC.GetAllocatedBytesForCurrentThread() : -1);
     }
 
-    private static void StopTimer(SessionPhase phase, (long Time, long Allocated) start)
+    /// <summary>Ends a phase and gives the stopwatch ticks it took, 0 while times aren't wanted.</summary>
+    private static long StopTimer(SessionPhase phase, (long Time, long Allocated) start)
     {
+        var elapsed = 0L;
         if (start.Time != 0)
-            phase.Seconds.Inc(Stopwatch.GetElapsedTime(start.Time).TotalSeconds);
+        {
+            elapsed = Stopwatch.GetTimestamp() - start.Time;
+            phase.Seconds.Inc(Stopwatch.GetElapsedTime(0, elapsed).TotalSeconds);
+        }
 
         if (start.Allocated >= 0)
             phase.Allocated.Inc(GC.GetAllocatedBytesForCurrentThread() - start.Allocated);
+
+        return elapsed;
     }
 
     private sealed class SessionPhase(string name)
@@ -122,29 +129,42 @@ internal sealed partial class PvsSystem
     }
 
     /// <summary>What a built state holds. Runs on the session's thread before its lists are cleared.</summary>
-    private void RecordBuiltState(PvsSession session)
+    private void RecordBuiltState(PvsSession session, long buildTime)
     {
         if (!_sessionMetrics)
             return;
 
         // Every tick and not per ack, so a client that has stopped acking keeps counting.
+        var tick = _gameTiming.CurTick;
         if (session.LastClientAck != GameTick.Zero)
-            ClientAckAge.Observe(_gameTiming.CurTick.Value - session.LastClientAck.Value);
+            ClientAckAge.Observe(tick.Value - session.LastClientAck.Value);
 
-        StateEntities.Inc(session.States.Count);
+        var built = new PvsBuiltState
+        {
+            Tick = tick,
+            Full = session.FromTick == GameTick.Zero,
+            States = session.States.Count,
+            BuildTime = buildTime,
+        };
+        StateEntities.Inc(built.States);
         DeletionEntities.Inc(session.Deletions.Count);
 
         // The budget is only reset and counted on the culled path.
         if (CullingEnabled && !session.DisableCulling)
         {
-            EnteringEntities.Inc(session.Budget.EnterCount);
-            NewEntities.Inc(session.Budget.NewCount);
+            built.InView = session.PreviouslySent.TryGetValue(tick, out var sent) ? sent.Count : 0;
+            built.Entering = session.Budget.EnterCount;
+            built.New = session.Budget.NewCount;
+            EnteringEntities.Inc(built.Entering);
+            NewEntities.Inc(built.New);
+            SampleView(session);
         }
 
-        if (session.FromTick == GameTick.Zero)
+        session.Built = built;
+        if (built.Full)
             FullStates.Inc();
         else
-            AckLag.Observe(_gameTiming.CurTick.Value - session.FromTick.Value);
+            AckLag.Observe(tick.Value - session.FromTick.Value);
     }
 
     /// <summary>Counts a state the network manager wrote and sent, by delivery.</summary>

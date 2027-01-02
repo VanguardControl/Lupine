@@ -313,7 +313,9 @@ namespace Robust.Shared
         /// <summary>
         /// Lupine: per-session PVS metrics (robust_pvs_session_*, robust_pvs_ack_*): thread time by phase on whichever
         /// thread runs it, async jobs included, entity counts, and how far each state's base tick trails. Costs two
-        /// clock reads per session per phase.
+        /// clock reads per session per phase. Also what the slowest session of each tick held
+        /// (robust_pvs_slowest_session_*) and, on one tick in 64, how much of each view changed since the tick before
+        /// (robust_pvs_chunk_view*).
         /// </summary>
         public static readonly CVarDef<bool> NetPvsSessionMetrics =
             CVarDef.Create("net.pvs_session_metrics", true, CVar.ARCHIVE | CVar.SERVERONLY);
@@ -880,6 +882,13 @@ namespace Robust.Shared
         /// </summary>
         public static readonly CVarDef<bool> SysPreciseSleep =
             CVarDef.Create("sys.precise_sleep", true);
+
+        /// <summary>
+        /// Lupine: a system that content gave an interval updates once in that many ticks, with the time of all of them.
+        /// Off, every system updates every tick.
+        /// </summary>
+        public static readonly CVarDef<bool> SysSystemSchedule =
+            CVarDef.Create("sys.system_schedule", false, CVar.ARCHIVE | CVar.SERVERONLY);
 
         /*
          * METRICS

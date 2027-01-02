@@ -255,6 +255,8 @@ namespace Robust.Shared.GameObjects
                 })
                 .ToArray();
 
+            InitializeSchedule();
+
             _initialized = true;
         }
 
@@ -336,6 +338,7 @@ namespace Robust.Shared.GameObjects
             _systemTypes.Clear();
             _updateOrder = Array.Empty<UpdateReg>();
             _frameUpdateOrder = Array.Empty<FrameUpdateReg>();
+            ClearSchedule();
             _initialized = false;
             SystemDependencyCollection?.Clear();
         }
@@ -349,10 +352,15 @@ namespace Robust.Shared.GameObjects
             var metrics = MetricsEnabled;
             var profiling = _profManager.IsEnabled || _profManager.IsTracyEnabled;
             var start = metrics ? Stopwatch.GetTimestamp() : 0;
+            var tick = ++_scheduleTick;
 
-            foreach (ref readonly var updReg in _updateOrder.AsSpan())
+            foreach (ref var updReg in _updateOrder.AsSpan())
             {
                 if (noPredictions && !updReg.System.UpdatesOutsidePrediction)
+                    continue;
+
+                var time = frameTime;
+                if (updReg.Every != 0 && !TakeTurn(ref updReg, tick, ref time))
                     continue;
 
                 var allocated = sampleAllocations ? GC.GetAllocatedBytesForCurrentThread() : 0;
@@ -365,17 +373,17 @@ namespace Robust.Shared.GameObjects
                     {
                         using (_profManager.Value(updReg.ProfileName))
                         {
-                            updReg.System.Update(frameTime);
+                            updReg.System.Update(time);
                         }
                     }
                     else if (updReg.EntitySystem is { } system)
                     {
                         // With this many classes behind it, a call through the interface has to look the method up.
-                        system.Update(frameTime);
+                        system.Update(time);
                     }
                     else
                     {
-                        updReg.System.Update(frameTime);
+                        updReg.System.Update(time);
                     }
 #if EXCEPTION_TOLERANCE
                 }
@@ -497,6 +505,15 @@ namespace Robust.Shared.GameObjects
             [ViewVariables] public string ProfileName;
             [ViewVariables] public Histogram.Child Monitor;
             [ViewVariables] public Counter.Child Allocated;
+
+            /// <summary>Lupine: updates once in this many ticks. 0 when content gave it no interval.</summary>
+            [ViewVariables] public uint Every;
+            /// <summary>Lupine: on which of those ticks.</summary>
+            [ViewVariables] public uint Turn;
+            /// <summary>Lupine: the first tick it may update on again.</summary>
+            public uint Next;
+            /// <summary>Lupine: seconds that went by since its last update.</summary>
+            public float Owed;
 
             public override string? ToString()
             {

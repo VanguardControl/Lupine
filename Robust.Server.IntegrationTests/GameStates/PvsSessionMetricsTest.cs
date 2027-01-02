@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Robust.Server;
@@ -6,6 +8,7 @@ using Robust.Server.GameStates;
 using Robust.Shared;
 using Robust.Shared.Configuration;
 using Robust.Shared.GameObjects;
+using Robust.Shared.GameStates;
 using Robust.Shared.IoC;
 using Robust.Shared.Map;
 using Robust.Shared.Player;
@@ -81,6 +84,100 @@ public sealed class PvsSessionMetricsTest : RobustIntegrationTest
 
             Assert.That(PvsSystem.AckLagSamples, Is.GreaterThan(lagSamples), "no ack lag recorded");
         });
+    }
+
+    /// <summary>
+    /// On sampled ticks each chunk in view is counted by what happened to it since the tick before, and every tick counts
+    /// what its slowest state held.
+    /// </summary>
+    [Test]
+    public async Task ViewsAreSetAgainstTheTickBefore()
+    {
+        await using var pair = await StartConnectedPair();
+        var (client, server) = pair;
+
+        var sEntMan = server.ResolveDependency<IEntityManager>();
+        var confMan = server.ResolveDependency<IConfigurationManager>();
+        var xforms = sEntMan.System<SharedTransformSystem>();
+        server.Post(() =>
+        {
+            confMan.SetCVar(CVars.NetPVS, true);
+            confMan.SetCVar(CVars.NetPvsSessionMetrics, true);
+        });
+
+        await RunTicksSync(server, client, 5);
+
+        // Two chunks beside the player's, and one that is only in view from far away.
+        const int chunk = ChunkEntitySystem.ChunkSize;
+        EntityUid player = default;
+        EntityUid other = default;
+        EntityCoordinates here = default;
+        EntityCoordinates there = default;
+        EntityCoordinates beside = default;
+        await server.WaitPost(() =>
+        {
+            var map = server.System<SharedMapSystem>().CreateMap();
+            here = new EntityCoordinates(map, new Vector2(chunk - 4, chunk / 2));
+            there = here.Offset(new Vector2(chunk * 20, 0));
+            beside = here.Offset(new Vector2(chunk / 2, 0));
+            player = sEntMan.SpawnAttachedTo(null, here);
+            other = sEntMan.SpawnAttachedTo(null, beside);
+            sEntMan.SpawnAttachedTo(null, beside);
+            sEntMan.SpawnAttachedTo(null, beside.Offset(new Vector2(0, chunk)));
+            sEntMan.SpawnAttachedTo(null, there.Offset(new Vector2(chunk / 2, 0)));
+
+            var session = server.PlayerMan.Sessions.First();
+            server.PlayerMan.SetAttachedEntity(session, player);
+            server.PlayerMan.JoinGame(session);
+        });
+
+        await RunTicksSync(server, client, 10);
+
+        // Nothing changes.
+        await ExpectToMove(_ => { }, () => PvsSystem.ChunkViewsCounted("kept"), () => PvsSystem.ChunkViewEntitiesCounted("unchanged"));
+
+        // An entity moves on its chunk.
+        await ExpectToMove(
+            i => xforms.SetCoordinates(other, beside.Offset(new Vector2(0, i % 2))),
+            () => PvsSystem.ChunkViewsCounted("kept"),
+            () => PvsSystem.ChunkViewEntitiesCounted("changed"));
+
+        // It goes from one chunk to the other.
+        await ExpectToMove(
+            i => xforms.SetCoordinates(other, beside.Offset(new Vector2(0, i % 2 * chunk))),
+            () => PvsSystem.ChunkViewsCounted("rebuilt"),
+            () => PvsSystem.ChunkViewEntitiesCounted("rebuilt"));
+
+        // The player goes from one place to the other.
+        await ExpectToMove(
+            i => xforms.SetCoordinates(player, i % 2 == 0 ? there : here),
+            () => PvsSystem.ChunkViewsCounted("entered"),
+            () => PvsSystem.ChunkViewEntitiesCounted("entered"),
+            () => PvsSystem.SlowestSecondsRecorded("build"),
+            () => PvsSystem.SlowestSecondsRecorded("serialize"),
+            () => PvsSystem.SlowestEntitiesCounted("in_view"),
+            () => PvsSystem.SlowestEntitiesCounted("states"),
+            () => PvsSystem.SlowestEntitiesCounted("entering"));
+        return;
+
+        // Long enough for one sampled tick and the tick before it.
+        async Task ExpectToMove(Action<int> change, params Func<double>[] counters)
+        {
+            await server.WaitPost(() => change(0));
+            await RunTicksSync(server, client, 1);
+            var before = counters.Select(counter => counter()).ToArray();
+            for (var i = 1; i <= PvsSystem.ViewSampleInterval + 1; i++)
+            {
+                var step = i;
+                await server.WaitPost(() => change(step));
+                await RunTicksSync(server, client, 1);
+            }
+
+            for (var i = 0; i < counters.Length; i++)
+            {
+                Assert.That(counters[i](), Is.GreaterThan(before[i]), $"counter {i} did not move");
+            }
+        }
     }
 
     /// <summary>
